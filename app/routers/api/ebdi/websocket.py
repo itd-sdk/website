@@ -420,8 +420,6 @@ async def handle_update(conn: Connection, request: UpdateRequest):
         for i in request.target.model_fields_set:
             if i == "avatar":
                 continue
-            if i == "created_at" and request.target.created_at is None:
-                continue  # an unknown date never erases a stored one
             setattr(user, i, getattr(request.target, i))
         set_user_exists(conn.db, user, True)
     else:
