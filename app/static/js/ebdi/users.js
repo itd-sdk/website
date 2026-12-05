@@ -258,13 +258,7 @@ function render_user(user) {
     node.querySelector(".user-posts").textContent =
         new Intl.NumberFormat().format(user.posts_count);
     node.querySelector(".user-created-at").textContent = user.created_at
-        ? new Date(user.created_at)
-              .toLocaleString("ru-RU", {
-                  year: "numeric",
-                  month: "long",
-                  day: "numeric",
-              })
-              .replace(" г.", "")
+        ? format_registration(user.created_at, false)
         : "-";
 
     apply_style(node, user?.bio);
@@ -675,6 +669,45 @@ function format_date(value) {
         .replace(" г.", "");
 }
 
+// итд lost the exact registration time of most users, only the month is
+// kept and the time is set to noon of the 1st in UTC
+function registration_month(value) {
+    const date = new Date(value);
+    let year, month;
+    if (
+        date.getUTCDate() == 1 &&
+        date.getUTCHours() == 12 &&
+        date.getUTCMinutes() == 0 &&
+        date.getUTCSeconds() == 0 &&
+        date.getUTCMilliseconds() == 0
+    ) {
+        [year, month] = [date.getUTCFullYear(), date.getUTCMonth()];
+    } else {
+        // the same placeholder stored as the server's local time
+        const match = /^(\d{4})-(\d{2})-01T12:00:00(\.0+)?([+-]|Z|$)/.exec(value);
+        if (!match) {
+            return null;
+        }
+        [year, month] = [Number(match[1]), Number(match[2]) - 1];
+    }
+    return new Date(Date.UTC(year, month, 15))
+        .toLocaleString("ru-RU", { year: "numeric", month: "long", timeZone: "UTC" })
+        .replace(" г.", "");
+}
+
+function format_registration(value, with_time = true) {
+    const month = registration_month(value);
+    if (month) {
+        return month;
+    }
+    if (with_time) {
+        return format_date(value);
+    }
+    return new Date(value)
+        .toLocaleString("ru-RU", { year: "numeric", month: "long", day: "numeric" })
+        .replace(" г.", "");
+}
+
 function create(tag, class_name, text) {
     const node = document.createElement(tag);
     if (class_name) {
@@ -824,6 +857,8 @@ function render_dialog_dates(user) {
             } else {
                 value = "Скрыто";
             }
+        } else if (entry.field == "created_at") {
+            value = format_registration(user[entry.field]);
         } else {
             value = format_date(user[entry.field]);
             if (!value) {
@@ -1079,10 +1114,10 @@ function render_dialog_history(history, user) {
                 tooltip: {
                     callbacks: {
                         title: (items) => {
-                            const date = format_date(items[0].parsed.x);
-                            return points[items[0].dataIndex].registration
-                                ? `Регистрация, ${date}`
-                                : date;
+                            const point = points[items[0].dataIndex];
+                            return point.registration
+                                ? `Регистрация, ${format_registration(point.t)}`
+                                : format_date(items[0].parsed.x);
                         },
                         footer: (items) => {
                             const since = gap_before(

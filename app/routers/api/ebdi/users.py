@@ -229,9 +229,12 @@ def api_post_ebdi_users_refresh(
     try:
         user = ItdUser(db_user.user_id)
         for i in NewUserBody.model_fields:
-            if i in ("followers", "following", "created_at", "avatar"):
+            if i in ("followers", "following", "avatar"):
                 continue
-            if i == "last_seen" and user.last_seen:
+            if i == "created_at":
+                if user.created_at is not None:
+                    db_user.created_at = user.created_at
+            elif i == "last_seen" and user.last_seen:
                 db_user.last_seen = user.last_seen.unit.value
             elif i == "user_id":
                 db_user.user_id = user.id

@@ -61,6 +61,8 @@ class UserBody(BaseModel):
     bio: str | None = None
     banner: str | None = None
     last_seen: str | None = None
+    # also taken on updates, older records hold wrong dates
+    created_at: datetime | None = None
 
     @field_validator("avatar")
     @classmethod
@@ -70,7 +72,6 @@ class UserBody(BaseModel):
 
 class NewUserBody(UserBody):
     user_id: UUID
-    created_at: datetime | None = None
 
 
 class CommentBody(BaseModel):
