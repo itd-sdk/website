@@ -365,6 +365,7 @@ class Connection:
     last_message_at: datetime = field(default_factory=lambda: datetime.now())
     # what the client did since it connected: updated, created, posts, posts_done
     stats: Counter = field(default_factory=Counter)
+    revoked: bool = False  # its app is being revoked, nothing more is saved
 
     async def send(self, message: BaseModel) -> None:
         await self.websocket.send_text(message.model_dump_json())
@@ -386,6 +387,22 @@ class Connection:
 
 # connected clients by app name, read by the admin panel
 connections: dict[str, Connection] = {}
+# apps being revoked, they can not connect until their token is deleted
+revoking: set[str] = set()
+
+
+async def disconnect(name: str) -> None:
+    """Close the app's connection, called by the admin panel on revoke"""
+    conn = connections.get(name)
+    if conn is None:
+        return
+    conn.revoked = True
+    if conn.task is not None and conn.task in tasks:
+        tasks.remove(conn.task)
+    try:
+        await conn.websocket.close(CloseCode.invalid_token, "app token revoked")
+    except RuntimeError:
+        pass  # already closed
 
 
 async def handle_task(connection: Connection, request: TaskRequest):
@@ -427,7 +444,7 @@ async def handle_update(conn: Connection, request: UpdateRequest):
         set_user_exists(conn.db, user, False)
     now = datetime.now()
     user.updated_at = now
-    record_changes(conn.db, user, before, now)
+    record_changes(conn.db, user, before, now, conn.app.id)
 
     assert conn.task is not None
     conn.task.done += 1
@@ -455,7 +472,7 @@ async def handle_create(conn: Connection, request: CreateRequest):
             updated_at=now
         )
         db.add(db_user)
-        record_changes(db, db_user, None, now)
+        record_changes(db, db_user, None, now, conn.app.id)
         conn.app.added += 1
         conn.task.done += 1
         conn.stats["created"] += 1
@@ -544,9 +561,12 @@ async def handle_posts_done(conn: Connection, request: PostsDoneRequest):
         return
 
     l.debug("(%s) < posts done %s", conn.app.name, user.username)
-    user.posts_updated_at = datetime.now()
+    now = datetime.now()
+    user.posts_updated_at = now
     if not request.target_exists:
+        before = user_state(user)
         set_user_exists(conn.db, user, False)
+        record_changes(conn.db, user, before, now, conn.app.id)
     else:
         mark_deleted_posts(conn.db, conn.task, user)
     conn.stats["posts_done"] += 1
@@ -579,6 +599,9 @@ async def api_websocket_ebdi(
             f"client version {version} is not supported, update to {PROTOCOL_VERSION}"
         )
         return
+    if app.name in revoking:
+        await websocket.close(CloseCode.invalid_token, "app token revoked")
+        return
     if app.name in connections or app.name in [task.app.name for task in tasks]:
         l.info("decline reason=already exists")
         await websocket.close(CloseCode.task_exists, "task already exists")
@@ -599,6 +622,8 @@ async def api_websocket_ebdi(
                 await websocket.close(CloseCode.timeout, "timeout")
                 return
 
+            if conn.revoked:
+                return
             conn.last_message_at = datetime.now()
             try:
                 request = client_message.validate_json(data)
@@ -622,6 +647,11 @@ async def api_websocket_ebdi(
 
     except (WebSocketDisconnect, ConnectionClosedError):
         l.warning("(%s) disconnect", app.name)
+    except RuntimeError:
+        # a reply after the admin panel closed the socket
+        if not conn.revoked:
+            raise
+        l.warning("(%s) revoked", app.name)
     finally:
         if connections.get(app.name) is conn:
             del connections[app.name]

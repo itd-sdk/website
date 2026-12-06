@@ -8,6 +8,7 @@ from hmac import compare_digest
 from os import getenv
 from typing import Annotated, Literal
 
+from anyio import from_thread
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from pydantic import BaseModel, Field
 from sqlalchemy import func
@@ -18,6 +19,7 @@ from app.routers.api.ebdi.protocol import TaskType
 from app.schemas import App, Comment, Post, User
 from app.services.db import Session, get_db
 from app.services.limiter import get_limiter
+from app.services.revoke import revoke_app
 
 router = APIRouter(prefix="/admin")
 
@@ -314,3 +316,46 @@ def api_put_ebdi_admin_weights(
 ):
     websocket.set_task_weights(body)
     return websocket.get_task_weights()
+
+
+class RevokeResponse(BaseModel):
+    dry_run: bool
+    snapshots: int  # history records removed
+    restored: int  # users returned to an earlier state
+    deleted: int  # users the app created, nobody else confirmed them
+
+
+@router.post(
+    "/apps/{name}/revoke",
+    response_model=RevokeResponse,
+    dependencies=[Depends(require_admin)]
+)
+@get_limiter().exempt
+def api_post_ebdi_admin_revoke(
+    request: Request, name: str, dry_run: bool = False, db: Session = Depends(get_db)
+):
+    """Delete the app's token and undo its history, dry_run only counts"""
+    app = db.query(App).where(App.name == name).first()
+    if app is None:
+        raise HTTPException(404, "unknown client")
+    if dry_run:
+        result = revoke_app(db, app.id)
+        db.rollback()
+        return RevokeResponse(dry_run=True, **vars(result))
+
+    websocket.revoking.add(name)
+    try:
+        # the socket lives in the event loop, nothing it sends is saved after this
+        from_thread.run(websocket.disconnect, name)
+        websocket.manual_tasks[:] = [
+            task for task in websocket.manual_tasks if task.client != name
+        ]
+        result = revoke_app(db, app.id)
+        db.delete(app)
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+    finally:
+        websocket.revoking.discard(name)
+    return RevokeResponse(dry_run=False, **vars(result))
