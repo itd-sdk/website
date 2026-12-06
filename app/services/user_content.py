@@ -21,7 +21,9 @@ def hide_user_content(db: Session, user_id: UUID, at: datetime) -> int:
             db.query(model)
             .where(model.author_id == user_id)
             .where(model.exists.is_(True))
-            .update({model.exists: False, model.deleted_at: at}, synchronize_session=False)
+            .update(
+                {model.exists: False, model.deleted_at: at}, synchronize_session=False
+            )
         )
     return hidden
 
@@ -34,7 +36,9 @@ def restore_user_content(db: Session, user_id: UUID, at: datetime) -> int:
             .where(model.author_id == user_id)
             .where(model.exists.is_(False))
             .where(model.deleted_at == at)
-            .update({model.exists: True, model.deleted_at: None}, synchronize_session=False)
+            .update(
+                {model.exists: True, model.deleted_at: None}, synchronize_session=False
+            )
         )
     return restored
 
