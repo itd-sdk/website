@@ -7,8 +7,9 @@ from sqlalchemy import func
 from sqlalchemy.dialects.postgresql import insert
 
 from app.routers.api.ebdi.protocol import CommentBody
-from app.schemas import Comment, Post, User
+from app.schemas import Comment, Post
 from app.services.db import Session
+from app.services.user_content import set_user_exists  # noqa: F401, re-exported
 
 
 def flatten_comments(
@@ -66,28 +67,3 @@ def save_comments(
             synchronize_session=False
         )
     )
-
-
-def delete_user_comments(db: Session, user_id: UUID) -> int:
-    # ITD removes all comments of a banned user but keeps the comment counters,
-    # so the comments would never be refetched and have to be marked here
-    return (
-        db.query(Comment)
-        .where(Comment.author_id == user_id)
-        .where(Comment.exists.is_(True))
-        .update(
-            {Comment.exists: False, Comment.deleted_at: func.now()},
-            synchronize_session=False
-        )
-    )
-
-
-def set_user_exists(db: Session, user: User, exists: bool) -> None:
-    """Keeps deleted_at with exists, a missing user loses their comments"""
-    if exists:
-        user.deleted_at = None
-    else:
-        if user.exists:
-            user.deleted_at = func.now()
-        delete_user_comments(db, user.user_id)
-    user.exists = exists
