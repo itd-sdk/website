@@ -14,6 +14,7 @@ from sqlalchemy import func
 from app.schemas import User, UserProfileSnapshot, UserSnapshot
 from app.services.db import Session
 from app.services.history import PROFILE_FIELDS
+from app.services.user_content import set_user_exists
 
 CHUNK = 5000
 
@@ -25,17 +26,16 @@ class RevokeResult:
     deleted: int = 0  # users the app created that nobody else confirmed
 
 
-def restore_counters(user: User, snapshot: UserSnapshot) -> None:
+def restore_counters(db: Session, user: User, snapshot: UserSnapshot) -> None:
     user.followers_count = snapshot.followers_count
     user.following_count = snapshot.following_count
     user.posts_count = snapshot.posts_count
     if user.exists != snapshot.exists:
-        # comments removed with a "deleted" user are not brought back
-        user.deleted_at = None if snapshot.exists else snapshot.recorded_at
-        user.exists = snapshot.exists
+        # the user's posts and comments follow, as on a real deletion
+        set_user_exists(db, user, snapshot.exists, snapshot.recorded_at)
 
 
-def restore_profile(user: User, snapshot: UserProfileSnapshot) -> None:
+def restore_profile(db: Session, user: User, snapshot: UserProfileSnapshot) -> None:
     for field in PROFILE_FIELDS:
         if field in snapshot.data:  # old backups lack some fields
             setattr(user, field, snapshot.data[field])
@@ -82,7 +82,7 @@ def revoke_app(db: Session, app_id: int) -> RevokeResult:
                 if snapshot is None:
                     without_records.add(user.user_id)
                 elif snapshot.recorded_at < revoked_at[user.user_id]:
-                    restore(user, snapshot)
+                    restore(db, user, snapshot)
                     restored.add(user.user_id)
 
     # a user is created with both kinds of records, one left by another app
